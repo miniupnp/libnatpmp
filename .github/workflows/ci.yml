@@ -1,0 +1,89 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    name: Linux (${{ matrix.cc }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build library and tools
+        run: |
+          make CC=${{ matrix.cc }} CFLAGS="-Os -fPIC -Wall -Wextra -DENABLE_STRNATPMPERR"
+
+      - name: Test gateway detection
+        run: |
+          ./testgetgateway
+
+  build-macos:
+    name: macOS (clang)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build library and tools
+        run: |
+          make CC=clang CFLAGS="-Os -fPIC -Wall -Wextra -DENABLE_STRNATPMPERR"
+
+      - name: Test gateway detection
+        run: |
+          ./testgetgateway
+
+  build-windows-msvc:
+    name: Windows (MSVC)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure and build
+        run: |
+          cmake -B build -DBUILD_SHARED_LIBS=OFF
+          cmake --build build --config Release
+
+      - name: Test gateway detection
+        run: |
+          .\build\Release\testgetgateway.exe
+
+  build-windows-mingw:
+    name: Windows (MinGW)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up MinGW
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: false
+          install: >-
+            make
+            mingw-w64-i686-gcc
+
+      - name: Build library and tools
+        shell: msys2 {0}
+        run: |
+          make libnatpmp.a testgetgateway natpmpc-static CFLAGS="-Os -Wall -Wextra -DENABLE_STRNATPMPERR -DNATPMP_STATICLIB"
+
+      - name: Test gateway detection
+        shell: msys2 {0}
+        run: |
+          ./testgetgateway.exe
