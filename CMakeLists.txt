@@ -1,65 +1,61 @@
-cmake_minimum_required(VERSION 3.5)
-
+cmake_minimum_required(VERSION 3.10)
 file(STRINGS VERSION PVER)
+project(natpmp LANGUAGES C VERSION ${PVER})
 
-project(natpmp
-        LANGUAGES C
-        VERSION ${PVER}
-        DESCRIPTION "A portable and fully compliant implementation of the NAT-PMP protocol"
-        HOMEPAGE_URL "https://github.com/miniupnp/libnatpmp"
+option(BUILD_SHARED_LIBS "Build shared libraries" OFF)
+option(BUILD_JAVA "Build Java bindings" OFF)
+option(BUILD_TESTING "Build tests" ON)
+
+set(CORE_SRCS src/natpmp.c src/getgateway.c)
+if(WIN32)
+    list(APPEND CORE_SRCS src/wingettimeofday.c)
+endif()
+
+add_library(natpmp ${CORE_SRCS})
+target_include_directories(natpmp
+    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+target_compile_definitions(natpmp PRIVATE ENABLE_STRNATPMPERR)
 
-set (NATPMP_SOURCES
-        natpmp.c
-        getgateway.c
-)
+if(WIN32)
+    target_link_libraries(natpmp PUBLIC ws2_32 iphlpapi)
+    target_compile_definitions(natpmp PUBLIC $<IF:$<BOOL:${BUILD_SHARED_LIBS}>,NATPMP_EXPORTS,NATPMP_STATICLIB>)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+    target_link_libraries(natpmp PUBLIC network)
+endif()
 
-if (WIN32)
-    set (NATPMP_SOURCES ${NATPMP_SOURCES} wingettimeofday.c)
-endif (WIN32)
+add_executable(natpmpc src/natpmpc.c)
+target_link_libraries(natpmpc PRIVATE natpmp)
 
-option(BUILD_SHARED_LIBS "Build using shared libraries" OFF)
+if(BUILD_TESTING)
+    enable_testing()
+    add_executable(testgetgateway tests/testgetgateway.c src/getgateway.c)
+    target_include_directories(testgetgateway PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(testgetgateway PRIVATE natpmp)
+    add_test(NAME testgetgateway COMMAND testgetgateway)
+endif()
 
-# Library itself
-add_library(natpmp ${NATPMP_SOURCES})
-target_include_directories(natpmp PUBLIC ${CMAKE_CURRENT_LIST_DIR})
-target_compile_definitions(natpmp PRIVATE -DENABLE_STRNATPMPERR)
+if(BUILD_JAVA)
+    find_package(Java REQUIRED COMPONENTS Development)
+    find_package(JNI REQUIRED)
+    include(UseJava)
+    file(GLOB_RECURSE J_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/java/src/main/java/*.java")
+    add_jar(natpmp_java SOURCES ${J_SRCS} GENERATE_NATIVE_HEADERS natpmp_jni_headers OUTPUT_NAME natpmp)
+    add_library(jninatpmp SHARED java/src/main/c/natpmp-jni.c ${CORE_SRCS})
+    target_include_directories(jninatpmp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${JNI_INCLUDE_DIRS})
+    target_link_libraries(jninatpmp PRIVATE natpmp natpmp_jni_headers)
+    if(APPLE)
+        set_target_properties(jninatpmp PROPERTIES SUFFIX ".jnilib")
+    endif()
+    if(BUILD_TESTING)
+        add_jar(natpmp_java_test SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/java/src/test/java/fr/free/miniupnp/libnatpmp/JavaTest.java" INCLUDE_JARS natpmp_java ENTRY_POINT fr.free.miniupnp.libnatpmp.JavaTest)
+        add_test(NAME JavaTest COMMAND ${Java_JAVA_EXECUTABLE} -Djna.nosys=true -Djava.library.path=$<TARGET_FILE_DIR:jninatpmp> -cp "$<TARGET_PROPERTY:natpmp_java,JAR_FILE>:$<TARGET_PROPERTY:natpmp_java_test,JAR_FILE>" fr.free.miniupnp.libnatpmp.JavaTest)
+    endif()
+endif()
 
-if (WIN32)
-	target_link_libraries(natpmp PUBLIC ws2_32 iphlpapi)
-	if (BUILD_SHARED_LIBS)
-		target_compile_definitions(natpmp PUBLIC -DNATPMP_EXPORTS)
-	else() # win static lib
-		target_compile_definitions(natpmp PUBLIC -DNATPMP_STATICLIB)
-	endif (BUILD_SHARED_LIBS)
-endif (WIN32)
-
-if (${CMAKE_SYSTEM_NAME} STREQUAL "Haiku")
-	target_link_libraries(natpmp PUBLIC network)
-endif ()
-
-# Executables
-add_executable(natpmpc natpmpc.c)
-target_link_libraries(natpmpc natpmp)
-
-add_executable(testgetgateway
-	testgetgateway.c
-	getgateway.c)
-target_link_libraries(testgetgateway natpmp)
-
-# natpmp.pc
 include(GNUInstallDirs)
 configure_file(natpmp.pc.in natpmp.pc @ONLY)
-
-# install
-install(TARGETS natpmp natpmpc
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-
-install(FILES natpmp.h natpmp_declspec.h
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/natpmp.pc
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
-
+install(TARGETS natpmp natpmpc RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(DIRECTORY include/libnatpmp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/natpmp.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)

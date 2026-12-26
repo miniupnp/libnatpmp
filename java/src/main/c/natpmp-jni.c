@@ -10,7 +10,7 @@
 #endif
 
 #include <stdlib.h>
-#include "natpmp.h"
+#include <libnatpmp/natpmp.h>
 
 #include "fr_free_miniupnp_libnatpmp_NatPmp.h"
 
