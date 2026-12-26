@@ -37,7 +37,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 #define NATPMP_STATICLIB
 #include "structmember.h"
-#include "natpmp.h"
+#include <libnatpmp/natpmp.h>
 
 /* for compatibility with Python < 2.4 */
 #ifndef Py_RETURN_NONE

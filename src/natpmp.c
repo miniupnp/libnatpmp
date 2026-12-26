@@ -57,7 +57,7 @@ POSSIBILITY OF SUCH DAMAGE.
 #include <sys/socket.h>
 #define closesocket close
 #endif
-#include "natpmp.h"
+#include <libnatpmp/natpmp.h>
 #include "getgateway.h"
 #include <stdio.h>
 

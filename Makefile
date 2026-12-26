@@ -2,7 +2,7 @@
 # This Makefile is designed for use with GNU make
 # libnatpmp
 # (c) 2007-2018 Thomas Bernard
-# http://miniupnp.free.fr/libnatpmp.html
+# http://free.fr
 
 OS = $(shell $(CC) -dumpmachine)
 CC ?= gcc
@@ -31,11 +31,11 @@ CFLAGS ?= -Os
 CFLAGS += -fPIC
 CFLAGS += -Wall
 CFLAGS += -Wextra
-CFLAGS += -DENABLE_STRNATPMPERR
+override CFLAGS += -DENABLE_STRNATPMPERR -Iinclude -Isrc
 
-LIBOBJS = natpmp.o getgateway.o
+LIBOBJS = src/natpmp.o src/getgateway.o
 
-OBJS = $(LIBOBJS) testgetgateway.o natpmpc.o natpmp-jni.o
+OBJS = $(LIBOBJS) tests/testgetgateway.o src/natpmpc.o java/src/main/c/natpmp-jni.o
 
 STATICLIB = libnatpmp.a
 ifneq (, $(findstring darwin, $(OS)))
@@ -52,7 +52,7 @@ ifneq (, $(findstring mingw, $(OS))$(findstring cygwin, $(OS))$(findstring msys,
   LDLIBS += -lws2_32 -lIphlpapi
   LDFLAGS += -Wl,--no-undefined -Wl,--enable-runtime-pseudo-reloc
   #LDFLAGS += --Wl,kill-at
-  LIBOBJS += wingettimeofday.o
+  LIBOBJS += src/wingettimeofday.o
 else
   SHAREDLIB = libnatpmp.so
   JNISHAREDLIB = libjninatpmp.so
@@ -61,7 +61,7 @@ else
 endif
 endif
 
-HEADERS = natpmp.h natpmp_declspec.h
+HEADERS = include/libnatpmp/natpmp.h include/libnatpmp/natpmp_declspec.h
 
 EXECUTABLES = testgetgateway natpmpc-shared natpmpc-static
 
@@ -80,28 +80,32 @@ PKGCONFIGDIR  = $(INSTALLDIRLIB)/pkgconfig
 
 JAVA ?= java
 JAVAC ?= javac
-JAVAH ?= javah
+JAVA_MAIN_SRC = java/src/main/java
+JAVA_TEST_SRC = java/src/test/java
+JAVA_BUILD_DIR = build/java
 JAVAPACKAGE = fr/free/miniupnp/libnatpmp
-JAVACLASSES = $(JAVAPACKAGE)/NatPmp.class $(JAVAPACKAGE)/NatPmpResponse.class $(JAVAPACKAGE)/LibraryExtractor.class $(JAVAPACKAGE)/URLUtils.class
+JAVASOURCES = $(wildcard $(JAVA_MAIN_SRC)/$(JAVAPACKAGE)/*.java)
+JAVACLASSES = $(addprefix $(JAVA_BUILD_DIR)/$(JAVAPACKAGE)/, NatPmp.class NatPmpResponse.class LibraryExtractor.class URLUtils.class)
 JNIHEADERS = fr_free_miniupnp_libnatpmp_NatPmp.h
 
-.PHONY:	all clean depend install cleaninstall installpythonmodule
+.PHONY: all clean depend install cleaninstall installpythonmodule jar jnitest
 
 all: $(STATICLIB) $(SHAREDLIB) $(EXECUTABLES)
 
-pythonmodule: $(STATICLIB) libnatpmpmodule.c setup.py
-	MAKE=$(MAKE) python setup.py build
+pythonmodule: $(STATICLIB) python/libnatpmpmodule.c python/setup.py
+	cd python && MAKE=$(MAKE) python3 setup.py build
 	touch $@
 
 installpythonmodule: pythonmodule
-	MAKE=$(MAKE) python setup.py install
+	cd python && MAKE=$(MAKE) python3 setup.py install
 
 clean:
-	$(RM) $(OBJS) $(EXECUTABLES) $(STATICLIB) $(SHAREDLIB) $(JAVACLASSES) $(JNISHAREDLIB)
+	$(RM) $(OBJS) $(EXECUTABLES) $(STATICLIB) $(SHAREDLIB) $(JNISHAREDLIB)
 	$(RM) pythonmodule
 	$(RM) natpmp.pc
 	$(RM) -r build/ dist/ libraries/
-	$(RM) JavaTest.class fr_free_miniupnp_libnatpmp_NatPmp.h
+	$(RM) $(JNIHEADERS)
+	$(RM) -r python/build/ python/dist/
 
 distclean: clean
 	$(RM) *.jar out.errors.txt
@@ -109,9 +113,9 @@ distclean: clean
 depend:
 	makedepend -f$(MAKEFILE_LIST) -Y $(OBJS:.o=.c) 2>/dev/null
 
-install:	$(HEADERS) $(STATICLIB) $(SHAREDLIB) natpmpc-shared natpmp.pc
-	$(INSTALL) -d $(INSTALLDIRINC)
-	$(INSTALL) -m 644 $(HEADERS) $(INSTALLDIRINC)
+install: $(HEADERS) $(STATICLIB) $(SHAREDLIB) natpmpc-shared natpmp.pc
+	$(INSTALL) -d $(INSTALLDIRINC)/libnatpmp
+	$(INSTALL) -m 644 $(HEADERS) $(INSTALLDIRINC)/libnatpmp
 	$(INSTALL) -d $(INSTALLDIRLIB)
 	$(INSTALL) -m 644 $(STATICLIB) $(INSTALLDIRLIB)
 	$(INSTALL) -m 644 $(SHAREDLIB) $(INSTALLDIRLIB)/$(SONAME)
@@ -121,11 +125,12 @@ install:	$(HEADERS) $(STATICLIB) $(SHAREDLIB) natpmpc-shared natpmp.pc
 	$(INSTALL) -m 755 natpmpc-shared $(INSTALLDIRBIN)/natpmpc
 	ln -s -f $(SONAME) $(INSTALLDIRLIB)/$(SHAREDLIB)
 
-$(JNIHEADERS): fr/free/miniupnp/libnatpmp/NatPmp.class
-	$(JAVAH) -jni fr.free.miniupnp.libnatpmp.NatPmp
+$(JNIHEADERS) $(JAVACLASSES): $(JAVASOURCES)
+	mkdir -p $(JAVA_BUILD_DIR)
+	$(JAVAC) -h . -d $(JAVA_BUILD_DIR) $(JAVASOURCES)
 
-%.class: %.java
-	$(JAVAC) -cp . $<
+$(JAVA_BUILD_DIR)/$(JAVAPACKAGE)/JavaTest.class: $(JAVA_TEST_SRC)/$(JAVAPACKAGE)/JavaTest.java $(JAVACLASSES)
+	$(JAVAC) -cp $(JAVA_BUILD_DIR) -d $(JAVA_BUILD_DIR) $<
 
 $(JNISHAREDLIB): $(JNIHEADERS) $(JAVACLASSES) $(LIBOBJS)
 ifeq (,$(JAVA_HOME))
@@ -133,33 +138,34 @@ ifeq (,$(JAVA_HOME))
 endif
 ifneq (, $(findstring mingw, $(OS))$(findstring cygwin, $(OS))$(findstring msys, $(OS)))
 	$(CC) -m32 -D_JNI_Implementation_ -Wl,--kill-at \
-	-I"$(JAVA_HOME)/include" -I"$(JAVA_HOME)/include/win32" \
-	natpmp-jni.c -shared \
+	-I"$(JAVA_HOME)/include" -I"$(JAVA_HOME)/include/win32" -Iinclude -I. \
+	java/src/main/c/natpmp-jni.c -shared \
 	-o $(JNISHAREDLIB) -L. -lnatpmp -lws2_32 -lIphlpapi
 else
-	$(CC) $(CFLAGS) -c -I"$(JAVA_HOME)/include" natpmp-jni.c
+	$(CC) $(CFLAGS) -c -I"$(JAVA_HOME)/include" -I"$(JAVA_HOME)/include/linux" java/src/main/c/natpmp-jni.c -o java/src/main/c/natpmp-jni.o
 ifneq (, $(findstring darwin, $(OS)))
-	$(CC) $(LDFLAGS) -o $(JNISHAREDLIB) -dynamiclib $(SONAMEFLAGS) natpmp-jni.o -lc $(LIBOBJS)
+	$(CC) $(CFLAGS) -c -I"$(JAVA_HOME)/include" -I"$(JAVA_HOME)/include/darwin" java/src/main/c/natpmp-jni.c -o java/src/main/c/natpmp-jni.o
+	$(CC) $(LDFLAGS) -o $(JNISHAREDLIB) -dynamiclib $(SONAMEFLAGS) java/src/main/c/natpmp-jni.o -lc $(LIBOBJS)
 else
-	$(CC) $(LDFLAGS) -o $(JNISHAREDLIB) -shared $(SONAMEFLAGS) natpmp-jni.o -lc $(LIBOBJS)
+	$(CC) $(CFLAGS) -c -I"$(JAVA_HOME)/include" -I"$(JAVA_HOME)/include/linux" java/src/main/c/natpmp-jni.c -o java/src/main/c/natpmp-jni.o
+	$(CC) $(LDFLAGS) -o $(JNISHAREDLIB) -shared $(SONAMEFLAGS) java/src/main/c/natpmp-jni.o -lc $(LIBOBJS)
 endif
 endif
 
 jar: $(JNISHAREDLIB)
-	find fr -name '*.class' -print > classes.list
-	$(eval JNISHAREDLIBPATH := $(shell java fr.free.miniupnp.libnatpmp.LibraryExtractor))
+	find $(JAVA_BUILD_DIR)/fr -name '*.class' -print > classes.list
+	$(eval JNISHAREDLIBPATH := $(shell $(JAVA) -cp $(JAVA_BUILD_DIR) fr.free.miniupnp.libnatpmp.LibraryExtractor))
 	mkdir -p libraries/$(JNISHAREDLIBPATH)
 	mv $(JNISHAREDLIB) libraries/$(JNISHAREDLIBPATH)/$(JNISHAREDLIB)
 	$(RM) natpmp_$(JARSUFFIX).jar
-	jar cf natpmp_$(JARSUFFIX).jar @classes.list libraries/$(JNISHAREDLIBPATH)/$(JNISHAREDLIB)
+	jar cf natpmp_$(JARSUFFIX).jar -C $(JAVA_BUILD_DIR) fr libraries/$(JNISHAREDLIBPATH)/$(JNISHAREDLIB)
 	$(RM) classes.list
 
-jnitest: $(JNISHAREDLIB) JavaTest.class
-	$(RM) libjninatpmp.so
-	$(JAVA) -Djna.nosys=true -cp . JavaTest
+jnitest: $(JNISHAREDLIB) $(JAVA_BUILD_DIR)/$(JAVAPACKAGE)/JavaTest.class
+	$(JAVA) -Djna.nosys=true -Djava.library.path=. -cp $(JAVA_BUILD_DIR) fr.free.miniupnp.libnatpmp.JavaTest
 
 mvn_install:
-	mvn install:install-file -Dfile=java/natpmp_$(JARSUFFIX).jar \
+	mvn install:install-file -Dfile=natpmp_$(JARSUFFIX).jar \
 	 -DgroupId=com.github \
 	 -DartifactId=natpmp \
 	 -Dversion=$(VERSION) \
@@ -169,11 +175,11 @@ mvn_install:
 	 -DcreateChecksum=true
 
 cleaninstall:
-	$(RM) $(addprefix $(INSTALLDIRINC), $(HEADERS))
+	$(RM) -r $(INSTALLDIRINC)/libnatpmp
 	$(RM) $(INSTALLDIRLIB)/$(SONAME)
 	$(RM) $(INSTALLDIRLIB)/$(SHAREDLIB)
 	$(RM) $(INSTALLDIRLIB)/$(STATICLIB)
-	$(RM) $(INSTALLDIRLIB)/$(PKGCONFIGDIR)
+	$(RM) $(DESTDIR)$(PKGCONFIGDIR)/natpmp.pc
 
 natpmp.pc: VERSION
 	$(RM) $@
@@ -188,33 +194,35 @@ natpmp.pc: VERSION
 	echo "Libs: -L\$${libdir} -lnatpmp" >> $@
 	echo "Cflags: -I\$${includedir}" >> $@
 
-testgetgateway:	testgetgateway.o getgateway.o
+tests/testgetgateway.o: tests/testgetgateway.c src/getgateway.h include/libnatpmp/natpmp_declspec.h
+	$(CC) $(CFLAGS) -c $< -o $@
 
-natpmpc-static:	natpmpc.o $(STATICLIB)
+testgetgateway: tests/testgetgateway.o src/getgateway.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-natpmpc-shared:	natpmpc.o $(SHAREDLIB)
+natpmpc-static: src/natpmpc.o $(STATICLIB)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(STATICLIB):	$(LIBOBJS)
+natpmpc-shared: src/natpmpc.o $(SHAREDLIB)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+$(STATICLIB): $(LIBOBJS)
 ifneq (, $(findstring darwin, $(OS)))
 	$(LIBTOOL) -static -o $@ $?
 else
 	$(AR) crs $@ $?
 endif
 
-$(SHAREDLIB):	$(LIBOBJS)
+$(SHAREDLIB): $(LIBOBJS)
 ifneq (, $(findstring darwin, $(OS)))
-#	$(CC) -dynamiclib $(LDFLAGS) -Wl,-install_name,$(SONAME) -o $@ $^ $(LDLIBS)
 	$(CC) -dynamiclib $(LDFLAGS) -Wl,-install_name,$(INSTALLDIRLIB)/$(SONAME) -o $@ $^ $(LDLIBS)
 else
 	$(CC) -shared $(LDFLAGS) -Wl,-soname,$(SONAME) -o $@ $^ $(LDLIBS)
 endif
 
-
 # DO NOT DELETE
 
-natpmp.o: natpmp.h getgateway.h natpmp_declspec.h
-getgateway.o: getgateway.h natpmp_declspec.h
-testgetgateway.o: getgateway.h natpmp_declspec.h
-natpmpc.o: natpmp.h
+src/natpmp.o: include/libnatpmp/natpmp.h src/getgateway.h include/libnatpmp/natpmp_declspec.h
+src/getgateway.o: src/getgateway.h include/libnatpmp/natpmp_declspec.h
+tests/testgetgateway.o: src/getgateway.h include/libnatpmp/natpmp_declspec.h
+src/natpmpc.o: include/libnatpmp/natpmp.h
